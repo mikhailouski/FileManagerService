@@ -196,6 +196,9 @@ public class FileManagementService : BackgroundService
             return;
 
         var moveThreshold = DateTime.Now.AddHours(-_settings.MoveDelayHours);
+        // Папка с текущей датой, в которую перемещаются элементы (например 20260818).
+        // Вычисляется один раз за цикл, чтобы все элементы попали в одну папку даже при переходе через полночь.
+        var dateFolder = DateTime.Now.ToString("yyyyMMdd");
         var itemsToMove = new List<(string SourcePath, string DestPath, string TrackingKey, bool IsDirectory)>();
 
         try
@@ -223,7 +226,8 @@ public class FileManagementService : BackgroundService
                         : parentDir; // Для файла - его директория это папка подразделения
 
                     var dirName = Path.GetFileName(deptDir);
-                    var destDir = Path.Combine(_settings.ArchivePath, dirName);
+                    // Целевой каталог: Обменcopy\дата\подразделение\элемент
+                    var destDir = Path.Combine(_settings.ArchivePath, dateFolder, dirName);
                     var itemName = Path.GetFileName(itemPath);
                     var destPath = Path.Combine(destDir, itemName);
 
@@ -352,27 +356,40 @@ public class FileManagementService : BackgroundService
                 }
             }
 
-            // Удаляем пустые каталоги подразделений в архиве
-            var deptDirs = Directory.GetDirectories(_settings.ArchivePath);
-            foreach (var deptDir in deptDirs)
-            {
-                try
-                {
-                    if (!Directory.GetFiles(deptDir).Any() && !Directory.GetDirectories(deptDir).Any())
-                    {
-                        Directory.Delete(deptDir);
-                        _logger.LogDebug("Удален пустой каталог: {Path}", deptDir);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Не удалось удалить пустой каталог: {Path}", deptDir);
-                }
-            }
+            // Удаляем пустые каталоги в архиве (папки дат и папки подразделений внутри них)
+            DeleteEmptyDirectories(_settings.ArchivePath);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Ошибка при обработке элементов для удаления");
+        }
+    }
+
+    private void DeleteEmptyDirectories(string rootPath)
+    {
+        try
+        {
+            if (!Directory.Exists(rootPath))
+                return;
+
+            // Сначала рекурсивно обрабатываем дочерние каталоги (самые глубокие)
+            foreach (var dir in Directory.GetDirectories(rootPath))
+            {
+                DeleteEmptyDirectories(dir);
+            }
+
+            // Затем удаляем текущий каталог, если он пуст (и не является корнем архива)
+            if (!rootPath.Equals(_settings.ArchivePath, StringComparison.OrdinalIgnoreCase) &&
+                !Directory.GetFiles(rootPath).Any() &&
+                !Directory.GetDirectories(rootPath).Any())
+            {
+                Directory.Delete(rootPath);
+                _logger.LogDebug("Удален пустой каталог: {Path}", rootPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Не удалось удалить пустой каталог: {Path}", rootPath);
         }
     }
 }
